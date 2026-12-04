@@ -13,7 +13,7 @@ export default function Trail() {
       {err && <div className="err">{err}</div>}
       <div className="card">
         <table>
-          <thead><tr><th>ID</th><th>种类</th><th>详情</th><th>时刻</th></tr></thead>
+          <thead><tr><th>ID</th><th>种类</th><th>详情（切节点带归属/在途行/接管行/切后列表）</th><th>时刻</th></tr></thead>
           <tbody>
             {(data?.杀迹 || []).map((r) => (
               <tr key={r.id}><td>{r.id}</td><td>{r.kind}</td><td>{r.detail}</td><td>{r.at}</td></tr>

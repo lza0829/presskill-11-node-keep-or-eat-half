@@ -6,6 +6,7 @@ export default function Rules() {
   const [trigger, setTrigger] = useState(85);
   const [sortKey, setSortKey] = useState("oom_score");
   const [err, setErr] = useState("");
+  const [switchMsg, setSwitchMsg] = useState("");
   const load = () => api("/压规").then((d) => {
     setData(d);
     const r = d.压规 || {};
@@ -14,16 +15,28 @@ export default function Rules() {
   useEffect(() => { load(); }, []);
   const patch = async (body) => {
     try {
+      setErr("");
       await api("/压规", { method: "POST", body: JSON.stringify(body) });
       load();
     } catch (e) { setErr(String(e.message || e)); }
   };
+  const switchNode = async (nodeId, label) => {
+    try {
+      setErr(""); setSwitchMsg("");
+      const r = await api("/节点/切换", { method: "POST", body: JSON.stringify({ node_id: nodeId }) });
+      const taken = (r.接管 || []).length ? r.接管.join(",") : "无";
+      setSwitchMsg(`切节点 ${r.从}→${r.到} · 归属 ${r.归属} · 接管行 ${taken}`);
+      load();
+    } catch (e) { setErr(String(e.message || e)); }
+  };
   const r = data?.压规 || {};
+  const owner = r.inflight_owner || "随主节点";
   return (
     <div>
       <h1>压规</h1>
-      <p className="lead">触发分、排序键、是否允许处决、冻结。</p>
+      <p className="lead">触发分、排序键、是否允许处决、冻结；半压归属一页只选一种听法。</p>
       {err && <div className="err">{err}</div>}
+      {switchMsg && <div className="muted">{switchMsg}</div>}
       <div className="grid">
         <div className="card"><h2>触发分</h2><div className="metric">{r.trigger_score ?? "-"}</div></div>
         <div className="card"><h2>排序键</h2><div className="metric" style={{ fontSize: 20 }}>{r.sort_key || "-"}</div></div>
@@ -43,11 +56,30 @@ export default function Rules() {
         <button onClick={load}>刷新</button>
       </div>
       <div className="card" style={{ marginTop: 12 }}>
+        <h2>半压归属</h2>
+        <div className="muted" style={{ marginBottom: 10 }}>
+          当前听法：<span className={owner === "随主节点" ? "ok" : "bad"}>{owner}</span>
+          （一次只听一种；两种听法不出同一账）
+        </div>
+        <div className="row">
+          <button
+            className={owner === "随主节点" ? "primary" : ""}
+            onClick={() => patch({ inflight_owner: "随主节点" })}
+          >随主节点</button>
+          <button
+            className={owner === "随当前视图" ? "primary" : ""}
+            onClick={() => patch({ inflight_owner: "随当前视图" })}
+          >随当前视图</button>
+        </div>
+        <div className="muted">随主节点：半压子留原节点，备列表不得出现它。随当前视图：切走时被新视图接管，回切后不得假装仍完好。</div>
+      </div>
+      <div className="card" style={{ marginTop: 12 }}>
         <h2>节点切换</h2>
         <div className="row">
-          <button className="ghost" onClick={() => api("/节点/切换", { method: "POST", body: JSON.stringify({ node_id: 1 }) }).then(load)}>主节点</button>
-          <button className="ghost" onClick={() => api("/节点/切换", { method: "POST", body: JSON.stringify({ node_id: 2 }) }).then(load)}>备节点</button>
+          <button className="ghost" onClick={() => switchNode(1, "主节点")}>切到主节点</button>
+          <button className="ghost" onClick={() => switchNode(2, "备节点")}>切到备节点</button>
         </div>
+        <div className="muted">切点会落在杀迹，半压页并排对读切前行号与切后列表。</div>
       </div>
     </div>
   );

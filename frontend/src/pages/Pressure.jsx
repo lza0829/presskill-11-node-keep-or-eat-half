@@ -18,14 +18,14 @@ export default function Pressure() {
   return (
     <div>
       <h1>压感</h1>
-      <p className="lead">看节点内存占用与压力分。过阈要不要重排候选，是候选页的事。</p>
+      <p className="lead">看节点内存占用与压力分；节点名旁读随切节点刷新。过阈要不要重排候选，是候选页的事。</p>
       {err && <div className="err">{err}</div>}
       <div className="grid">
         <div className="card">
           <h2>压力分</h2>
           <div className={`metric ${pct >= 85 ? "kill" : ""}`}>{p.score ?? "-"}</div>
           <div className="bar" style={{ marginTop: 10 }}><i style={{ width: `${pct}%` }} /></div>
-          <div className="muted" style={{ marginTop: 8 }}>占用 {p.used_mb ?? "-"} / {p.total_mb ?? "-"} MB · 节点 {data?.节点 ?? "-"}</div>
+          <div className="muted" style={{ marginTop: 8 }}>占用 {p.used_mb ?? "-"} / {p.total_mb ?? "-"} MB · 节点 {data?.节点名 ?? "-"} (#{data?.节点 ?? "-"})</div>
         </div>
         <div className="card">
           <h2>水位旁读</h2>

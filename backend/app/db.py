@@ -79,7 +79,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
           sort_key TEXT NOT NULL,
           allow_kill TEXT NOT NULL DEFAULT '是',
           throttle_only TEXT NOT NULL DEFAULT '否',
-          frozen TEXT NOT NULL DEFAULT '否'
+          frozen TEXT NOT NULL DEFAULT '否',
+          inflight_owner TEXT NOT NULL DEFAULT '随主节点'
         );
         CREATE TABLE IF NOT EXISTS throttle (
           node_id INTEGER PRIMARY KEY,
@@ -110,7 +111,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
           target TEXT NOT NULL,
           state TEXT NOT NULL,
           score_at_start REAL NOT NULL,
-          at TEXT NOT NULL
+          at TEXT NOT NULL,
+          origin_node_id INTEGER
         );
         CREATE TABLE IF NOT EXISTS events (
           id INTEGER PRIMARY KEY,
@@ -128,3 +130,12 @@ def init_schema(conn: sqlite3.Connection) -> None:
         );
         """
     )
+    # 旧库补列：半压归属（rules.inflight_owner）与接管来源（inflight.origin_node_id）
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(rules)")}
+    if "inflight_owner" not in cols:
+        conn.execute(
+            "ALTER TABLE rules ADD COLUMN inflight_owner TEXT NOT NULL DEFAULT '随主节点'"
+        )
+    icols = {r[1] for r in conn.execute("PRAGMA table_info(inflight)")}
+    if "origin_node_id" not in icols:
+        conn.execute("ALTER TABLE inflight ADD COLUMN origin_node_id INTEGER")

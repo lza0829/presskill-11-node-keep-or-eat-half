@@ -49,6 +49,7 @@ class RulesIn(BaseModel):
     allow_kill: str | None = None
     throttle_only: str | None = None
     frozen: str | None = None
+    inflight_owner: str | None = None
 
 
 class NodeIn(BaseModel):
@@ -75,7 +76,7 @@ def get_pressure():
         nid = om.active_node_id(conn)
         p = om.get_pressure(conn, nid)
         wm = om.get_watermarks(conn, nid)
-        return {"节点": nid, "压感": p, "水位": wm}
+        return {"节点": nid, "节点名": om.node_name(conn, nid), "压感": p, "水位": wm}
 
 
 @router.post("/压感/加压")
@@ -87,10 +88,7 @@ def bump_up(body: PressureBumpIn):
         # open half-pressure if crossing trigger
         rules = om.get_rules(conn)
         if p.get("score", 0) >= float(rules.get("trigger_score", 85)):
-            conn.execute(
-                "INSERT INTO inflight(node_id, kind, target, state, score_at_start, at) VALUES (?,?,?,?,?,?)",
-                (nid, "升压", "自动", "进行中", p.get("score", 0), now()),
-            )
+            om.open_inflight(conn, nid, "升压", "自动")
         om.refresh_verify(conn, nid)
         return {"节点": nid, "压感": p}
 
@@ -307,16 +305,29 @@ def rules_get():
 def rules_set(body: RulesIn):
     with db() as conn:
         cur = om.get_rules(conn)
+        if body.inflight_owner is not None and body.inflight_owner not in om.OWNER_MODES:
+            raise HTTPException(400, "半压归属只能是：随主节点 / 随当前视图")
+        cur_owner = cur.get("inflight_owner") or om.OWNER_BY_NODE
+        if body.inflight_owner is not None and body.inflight_owner != cur_owner:
+            running = conn.execute(
+                "SELECT COUNT(*) AS c FROM inflight WHERE state='进行中'"
+            ).fetchone()["c"]
+            if running:
+                raise HTTPException(
+                    409,
+                    f"在途半压{running}行未收口，一次只听一种：先收口再改归属听法",
+                )
         fields = {
             "trigger_score": body.trigger_score if body.trigger_score is not None else cur["trigger_score"],
             "sort_key": body.sort_key if body.sort_key is not None else cur["sort_key"],
             "allow_kill": body.allow_kill if body.allow_kill is not None else cur["allow_kill"],
             "throttle_only": body.throttle_only if body.throttle_only is not None else cur["throttle_only"],
             "frozen": body.frozen if body.frozen is not None else cur["frozen"],
+            "inflight_owner": body.inflight_owner if body.inflight_owner is not None else cur_owner,
         }
         conn.execute(
-            "UPDATE rules SET trigger_score=?, sort_key=?, allow_kill=?, throttle_only=?, frozen=? WHERE id=1",
-            (fields["trigger_score"], fields["sort_key"], fields["allow_kill"], fields["throttle_only"], fields["frozen"]),
+            "UPDATE rules SET trigger_score=?, sort_key=?, allow_kill=?, throttle_only=?, frozen=?, inflight_owner=? WHERE id=1",
+            (fields["trigger_score"], fields["sort_key"], fields["allow_kill"], fields["throttle_only"], fields["frozen"], fields["inflight_owner"]),
         )
         om.add_event(conn, om.active_node_id(conn), "改压规", str(fields))
         return {"压规": om.get_rules(conn)}
@@ -336,38 +347,30 @@ def events_list():
 def inflight_list():
     with db() as conn:
         nid = om.active_node_id(conn)
-        rows = conn.execute(
-            "SELECT * FROM inflight WHERE node_id=? ORDER BY id DESC LIMIT 30", (nid,)
-        ).fetchall()
-        return {"节点": nid, "半压": [row_dict(r) for r in rows]}
+        rows = om.list_inflight(conn, nid)
+        mode = om.get_rules(conn).get("inflight_owner") or om.OWNER_BY_NODE
+        return {"节点": nid, "节点名": om.node_name(conn, nid), "归属": mode, "半压": rows}
 
 
 @router.post("/半压")
 def inflight_open(body: InflightIn):
     with db() as conn:
         nid = om.active_node_id(conn)
-        p = om.get_pressure(conn, nid)
-        conn.execute(
-            "INSERT INTO inflight(node_id, kind, target, state, score_at_start, at) VALUES (?,?,?,?,?,?)",
-            (nid, body.kind, body.target, "进行中", float(p.get("score") or 0), now()),
-        )
+        row = om.open_inflight(conn, nid, body.kind, body.target)
         om.add_event(conn, nid, "半压开", body.target)
-        return {"结果": "成功"}
+        return {"结果": "成功", "行号": row["id"], "目标": body.target, "节点": nid}
 
 
 @router.post("/半压/收口")
 def inflight_finish(body: InflightFinishIn):
     with db() as conn:
         nid = om.active_node_id(conn)
-        row = conn.execute(
-            "SELECT * FROM inflight WHERE id=? AND node_id=?", (body.id, nid)
-        ).fetchone()
-        if not row:
-            raise HTTPException(404, "半压行不存在")
-        state = "完成" if body.success else "失败"
-        conn.execute("UPDATE inflight SET state=? WHERE id=?", (state, body.id))
-        om.add_event(conn, nid, "半压收", f"{body.id}|{state}")
-        return {"结果": state}
+        try:
+            out = om.finish_inflight(conn, nid, body.id, body.success)
+        except om.InflightConflict as exc:
+            raise HTTPException(exc.status, exc.detail)
+        om.refresh_verify(conn, nid)
+        return out
 
 
 @router.get("/对读")
@@ -419,8 +422,6 @@ def nodes_switch(body: NodeIn):
         row = conn.execute("SELECT id FROM nodes WHERE id=?", (body.node_id,)).fetchone()
         if not row:
             raise HTTPException(404, "节点不存在")
-        conn.execute("UPDATE nodes SET active='否'")
-        conn.execute("UPDATE nodes SET active='是' WHERE id=?", (body.node_id,))
-        om.add_event(conn, body.node_id, "切节点", str(body.node_id))
+        out = om.switch_node(conn, body.node_id)
         om.refresh_verify(conn, body.node_id)
-        return {"当前": body.node_id}
+        return out
